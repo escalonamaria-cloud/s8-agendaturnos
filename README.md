@@ -9,3 +9,5 @@ docker compose config
 docker compose up -d --build
 docker compose ps
 
+
+Validación mediante Pull Request.
