@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgendaTurnos - Solicitud de Horas Médicas</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>AgendaTurnos</h1>
+    <p>Portal de información y solicitud de horas médicas</p>
+    <p class="estado">Estado del servicio: <strong>Operativo</strong> | <a href="verificacion.html">Verificación</a></p>
+  </header>
+
+  <main>
+    <section>
+      <h2>Especialidades disponibles</h2>
+      <ul>
+        <li>Medicina General</li>
+        <li>Pediatría</li>
+        <li>Kinesiología</li>
+        <li>Odontología</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Horarios disponibles simulados</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Especialidad</th>
+            <th>Profesional</th>
+            <th>Horario</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Medicina General</td>
+            <td>Dra. Paula Muñoz</td>
+            <td>Lunes 09:00 - 12:30</td>
+          </tr>
+          <tr>
+            <td>Pediatría</td>
+            <td>Dr. Carlos Soto</td>
+            <td>Martes 14:00 - 17:00</td>
+          </tr>
+          <tr>
+            <td>Kinesiología</td>
+            <td>Klga. Andrea Vega</td>
+            <td>Miércoles 10:00 - 13:00</td>
+          </tr>
+          <tr>
+            <td>Odontología</td>
+            <td>Dr. Felipe Rojas</td>
+            <td>Jueves 15:00 - 18:30</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Solicitud de hora (formulario simulado)</h2>
+      <form onsubmit="return false;">
+        <label for="nombre">Nombre completo</label>
+        <input id="nombre" type="text" placeholder="Ej: Ana Pérez">
+
+        <label for="especialidad">Especialidad</label>
+        <select id="especialidad">
+          <option>Medicina General</option>
+          <option>Pediatría</option>
+          <option>Kinesiología</option>
+          <option>Odontología</option>
+        </select>
+
+        <label for="fecha">Fecha preferida</label>
+        <input id="fecha" type="date">
+
+        <button type="submit">Solicitar hora</button>
+      </form>
+      <p class="nota">Este formulario es referencial y no envía datos ni se conecta a una base de datos.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>AgendaTurnos — Entorno local de desarrollo con Nginx y Docker</p>
+  </footer>
+</body>
+</html>

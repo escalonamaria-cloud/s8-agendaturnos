@@ -1,0 +1,212 @@
+# Nombre descriptivo del flujo visible en la pestaña Actions de GitHub
+name: CI/CD AgendaTurnos
+
+# Disparadores del pipeline:
+# - push a la rama main: valida y ejecuta el despliegue simulado de cambios integrados
+# - pull_request hacia main: valida build y test antes de mezclar cambios
+# - workflow_dispatch: permite ejecutar el pipeline manualmente desde GitHub para pruebas
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Principio de mínimo privilegio: el token automático solo puede leer el repositorio
+permissions:
+  contents: read
+
+# Evita que dos ejecuciones simultáneas de la misma rama interfieran sobre el mismo entorno
+concurrency:
+  group: agendaturnos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # =========================================================================
+  # JOB 1: BUILD (Validación de infraestructura y construcción de imagen)
+  # =========================================================================
+  build:
+    name: Build - Validar Compose y construir imagen
+    runs-on: ubuntu-latest
+    steps:
+      # Descarga el código fuente del commit que activó el workflow
+      # (Se usa @v4 como versión estable actual en GitHub Actions)
+      - name: Obtener código del repositorio (checkout)
+        uses: actions/checkout@v4
+
+      # Interpreta docker-compose.yml y detecta errores de sintaxis o variables inválidas
+      # antes de intentar construir o levantar contenedores
+      - name: Validar configuración de Docker Compose
+        run: docker compose config
+
+      # Construye la imagen Docker de AgendaTurnos etiquetada con el SHA del commit
+      # para garantizar trazabilidad entre la versión de código y la imagen generada
+      - name: Construir imagen Docker
+        run: docker build --tag agendaturnos:${{ github.sha }} .
+
+  # =========================================================================
+  # JOB 2: TEST (Pruebas de contenido, archivos y ruta verificacion.html)
+  # =========================================================================
+  test:
+    name: Test - Verificar contenido y ruta verificacion.html
+    # Puerta de calidad: este job solo se inicia si el job 'build' termina sin errores
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      # Cada runner de GitHub es temporal y aislado; se descarga nuevamente el repositorio
+      - name: Obtener código del repositorio (checkout)
+        uses: actions/checkout@v4
+
+      # Comprueba que existan los archivos obligatorios definidos para AgendaTurnos
+      - name: Verificar existencia de archivos del proyecto
+        run: |
+          for archivo in \
+            src/index.html \
+            src/styles.css \
+            src/verificacion.html \
+            Dockerfile \
+            docker-compose.yml; do
+            if [ ! -f "$archivo" ]; then
+              echo "ERROR: Falta el archivo obligatorio $archivo"
+              exit 1
+            fi
+          done
+          echo "OK: Todos los archivos obligatorios están presentes."
+
+      # Verifica que el HTML contenga los elementos funcionales mínimos solicitados
+      # (nombre del portal, especialidades, horarios, formulario y estado del servicio)
+      - name: Comprobar contenido mínimo de index.html y verificacion.html
+        run: |
+          grep -qi "AgendaTurnos" src/index.html
+          grep -qi "especialidades" src/index.html
+          grep -qi "horario" src/index.html
+          grep -qi "<form" src/index.html
+          grep -qi "AgendaTurnos\|verificaci\|ok\|activo" src/verificacion.html
+          echo "OK: El contenido mínimo de AgendaTurnos es válido."
+
+      # Levanta temporalmente el servicio con Docker Compose para probarlo en ejecución real
+      - name: Iniciar contenedor temporal para pruebas HTTP
+        run: docker compose up -d --build
+
+      # Comprueba con curl que el portal principal (/), la ruta de verificación
+      # (/verificacion.html) respondan HTTP 200 y que una ruta inexistente responda HTTP 404
+      - name: Validar respuestas HTTP y ruta verificacion.html
+        run: |
+          echo "Esperando a que Nginx esté disponible en el puerto 8080..."
+          for intento in {1..10}; do
+            if curl --fail --silent http://localhost:8080/verificacion.html > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+
+          # Validación del portal principal (debe retornar código 200)
+          codigo_inicio=$(curl --silent --output /dev/null --write-out "%{http_code}" http://localhost:8080/)
+          echo "HTTP / -> $codigo_inicio"
+          [ "$codigo_inicio" -eq 200 ]
+
+          # Validación de la ruta obligatoria verificacion.html (debe retornar 200 y tener contenido)
+          codigo_verif=$(curl --silent --output /tmp/verif.html --write-out "%{http_code}" http://localhost:8080/verificacion.html)
+          echo "HTTP /verificacion.html -> $codigo_verif"
+          [ "$codigo_verif" -eq 200 ]
+          [ -s /tmp/verif.html ]
+
+          # Validación negativa: una ruta inexistente debe responder 404
+          codigo_404=$(curl --silent --output /dev/null --write-out "%{http_code}" http://localhost:8080/ruta-inexistente)
+          echo "HTTP /ruta-inexistente -> $codigo_404"
+          [ "$codigo_404" -eq 404 ]
+
+      # Limpieza obligatoria del entorno de pruebas, incluso si algún paso anterior falla
+      - name: Detener y limpiar entorno de pruebas
+        if: always()
+        run: docker compose down --volumes
+
+  # =========================================================================
+  # JOB 3: DEPLOY (Despliegue controlado simulado y captura de evidencias)
+  # =========================================================================
+  deploy:
+    name: Deploy - Despliegue simulado y verificación del servicio
+    # Dependencia explícita: no se despliega si 'test' falla
+    needs: test
+    # Condición de seguridad: solo se ejecuta ante push a la rama main o ejecución manual
+    # (los pull requests validan build y test, pero no despliegan)
+    if: >
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Asocia el despliegue al entorno lógico de desarrollo en GitHub
+    environment: development
+    steps:
+      # Recupera exactamente la versión validada del repositorio
+      - name: Obtener código del repositorio (checkout)
+        uses: actions/checkout@v4
+
+      # Crea la carpeta donde se almacenarán las evidencias de esta ejecución
+      - name: Preparar carpeta de evidencias
+        run: mkdir -p evidencias
+
+      # Despliegue simulado y controlado con Docker Compose en segundo plano
+      - name: Levantar servicio con Docker Compose
+        run: docker compose up -d --build
+
+      # Espera controlada hasta que /verificacion.html responda correctamente (HTTP 2xx)
+      # y guarda su contenido como evidencia
+      - name: Verificar ruta verificacion.html en despliegue
+        run: |
+          for intento in {1..12}; do
+            if curl --fail --silent http://localhost:8080/verificacion.html \
+              | tee evidencias/verificacion.html > /dev/null; then
+              echo "OK: verificacion.html respondió correctamente en el intento $intento."
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "ERROR: verificacion.html no respondió satisfactoriamente."
+          docker compose logs --no-color
+          exit 1
+
+      # Genera solicitudes controladas a / y /verificacion.html y registra métricas puntuales
+      - name: Capturar estado, respuestas HTTP y métricas (docker stats)
+        run: |
+          id_contenedor="$(docker compose ps -q)"
+          : > evidencias/respuestas.txt
+          : > evidencias/stats.txt
+          for i in {1..5}; do
+            resultado="$(curl --silent --output /dev/null --write-out '%{http_code} %{time_total}' http://localhost:8080/)"
+            echo "$(date -Iseconds) GET / $resultado" >> evidencias/respuestas.txt
+            resultado_v="$(curl --silent --output /dev/null --write-out '%{http_code} %{time_total}' http://localhost:8080/verificacion.html)"
+            echo "$(date -Iseconds) GET /verificacion.html $resultado_v" >> evidencias/respuestas.txt
+          done
+          date -Iseconds >> evidencias/stats.txt
+          docker stats --no-stream "$id_contenedor" >> evidencias/stats.txt
+
+      # Valida que todas las respuestas HTTP de la verificación hayan estado en el rango 2xx
+      - name: Validar resultados HTTP 2xx
+        run: |
+          if awk '$4 !~ /^2[0-9][0-9]$/ { fallo=1 } END { exit fallo }' evidencias/respuestas.txt; then
+            echo "OK: Todas las respuestas estuvieron en el rango 2xx."
+          else
+            echo "ERROR: Se detectaron respuestas fuera del rango 2xx."
+            exit 1
+          fi
+
+      # Guarda estado del servicio y logs aunque haya fallado la verificación (if: always())
+      - name: Capturar estado de Compose y logs del contenedor
+        if: always()
+        run: |
+          docker compose ps > evidencias/compose-ps.txt
+          docker compose logs --no-color > evidencias/logs.txt 2>&1
+
+      # Publica la carpeta evidencias/ como artefacto descargable para trazabilidad
+      - name: Publicar evidencias como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidencias-agendaturnos-${{ github.run_number }}
+          path: evidencias/
+          retention-days: 14
+
+      # Cierra y elimina contenedores, red y volúmenes creados en el runner
+      - name: Limpiar entorno simulado
+        if: always()
+        run: docker compose down --volumes
